@@ -1,0 +1,12 @@
+.vscode
+.pytest_cache
+.mypy_cache
+uv.lock
+
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+
+# Distribution / packaging
+*.egg-info/
