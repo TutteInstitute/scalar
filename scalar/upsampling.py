@@ -203,14 +203,6 @@ class GraphLabelPropagationUpsampler(BaseUpsampler):
 
 
 # ---------------------------------------------------------------------------
-# Backward-compatible alias
-# ---------------------------------------------------------------------------
-
-#: Alias for :class:`ApproximateKNNUpsampler`, kept for backward compatibility.
-LabelPropagationUpsampler = ApproximateKNNUpsampler
-
-
-# ---------------------------------------------------------------------------
 # BayesianLabelPropagationUpsampler
 # ---------------------------------------------------------------------------
 
