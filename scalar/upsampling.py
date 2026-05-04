@@ -357,8 +357,8 @@ class LabelSpreadingUpsampler(BaseUpsampler):
         n_neighbors=15,
         alpha=0.85,
         metric="euclidean",
-        n_iter=30,
-        tol=1e-4,
+        n_iter=20,
+        tol=1e-3,
         n_jobs=None,
     ):
         self.n_neighbors = n_neighbors
@@ -492,7 +492,7 @@ class ClassifierUpsampler(BaseUpsampler):
         X_original = check_array(X_original, accept_sparse=False)
 
         if self.estimator is None:
-            est = LogisticRegression(max_iter=500, n_jobs=-1)
+            est = LogisticRegression(max_iter=200)
         else:
             est = clone(self.estimator)
 
@@ -518,3 +518,7 @@ class ClassifierUpsampler(BaseUpsampler):
             self.label_probabilities_ = est.predict_proba(X_original)
 
         return labels.astype(int)
+
+
+# Backward-compatibility alias
+LabelPropagationUpsampler = ApproximateKNNUpsampler

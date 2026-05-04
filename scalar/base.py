@@ -37,6 +37,7 @@ class BaseDownsampler(BaseEstimator, ABC):
         result; subclasses should override if they maintain separate fit state.
         """
         X = check_array(X, accept_sparse=False)
+        self.n_features_in_ = X.shape[1]
         self.fit_downsample(X, y)
         return self
 

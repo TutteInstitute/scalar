@@ -37,6 +37,7 @@ class ClusterScalar(ClusterMixin, BaseEstimator):
             Returns the fitted instance.
         """
         X = check_array(X, accept_sparse=False)
+        self.n_features_in_ = X.shape[1]
 
         self.clusterer_ = clone(self.clusterer)
         self.downsampler_ = clone(self.downsampler)

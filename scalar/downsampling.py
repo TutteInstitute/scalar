@@ -36,8 +36,10 @@ except ImportError:
     umap = None
 
 try:
+    import pynndescent as _pynndescent
     from pynndescent.distances import named_distances as _PYN_NAMED_DISTS
 except ImportError:  # pragma: no cover
+    _pynndescent = None
     _PYN_NAMED_DISTS = {}
 
 from .base import BaseDownsampler
@@ -88,11 +90,16 @@ class KMeansDownsampler(BaseDownsampler):
         n_total_samples = X.shape[0]
         n_clusters = min(self.n_clusters, n_total_samples)
 
+        batch_size = max(
+            self.batch_size, n_clusters * 4, min(n_total_samples // 4, 65536)
+        )
         kmeans = MiniBatchKMeans(
             n_clusters=n_clusters,
-            batch_size=self.batch_size,
+            batch_size=batch_size,
             random_state=self.random_state,
-            n_init="auto",
+            n_init=1,
+            init="random",
+            reassignment_ratio=0.0,
         )
 
         labels = kmeans.fit_predict(X)
@@ -146,7 +153,7 @@ class SubmodularDownsampler(BaseDownsampler):
         n_samples=1000,
         function="facility_location",
         metric="euclidean",
-        optimizer="two-stage",
+        optimizer="lazy",
         function_kwds=None,
         random_state=None,
     ):
@@ -154,7 +161,7 @@ class SubmodularDownsampler(BaseDownsampler):
         self.function = function
         self.metric = metric
         self.optimizer = optimizer
-        self.function_kwds = function_kwds if function_kwds is not None else {}
+        self.function_kwds = function_kwds
         self.random_state = random_state
 
     def fit_downsample(self, X, y=None, **kwargs):
@@ -183,10 +190,16 @@ class SubmodularDownsampler(BaseDownsampler):
             }
             if function_name in _GRAPH_BASED_FUNCTIONS:
                 ctor_kwargs["metric"] = self.metric
-            ctor_kwargs.update(self.function_kwds)
+            ctor_kwargs.update(self.function_kwds or {})
             selector = selector_cls(**ctor_kwargs)
 
-        X_sampled = selector.fit_transform(X)
+        # Feature-based functions require non-negative input.  Shift to non-negative
+        # so that standard (potentially centred) datasets work out of the box.
+        # Shifting preserves pairwise distances so graph-based functions are unaffected.
+        X_min = X.min(axis=0)
+        X_fit = X - X_min if (X_min < 0).any() else X
+
+        selector.fit_transform(X_fit)  # populates selector.ranking
 
         weights = np.full(n_to_sample, n_total_samples / n_to_sample)
 
@@ -197,6 +210,9 @@ class SubmodularDownsampler(BaseDownsampler):
                 indices = np.array(selector.ranking_)
             except AttributeError:
                 indices = np.arange(n_to_sample)
+
+        # Return representatives in the original (unshifted) coordinate space.
+        X_sampled = X[indices]
 
         nn = NearestNeighbors(n_neighbors=1, algorithm="auto")
         nn.fit(X_sampled)
@@ -244,11 +260,16 @@ class UMAPDownsampler(BaseDownsampler):
         )
         X_projected = mapper.fit_transform(X)
 
+        batch_size = max(
+            self.batch_size, n_clusters * 4, min(n_total_samples // 4, 65536)
+        )
         kmeans = MiniBatchKMeans(
             n_clusters=n_clusters,
-            batch_size=self.batch_size,
+            batch_size=batch_size,
             random_state=self.random_state,
-            n_init="auto",
+            n_init=1,
+            init="random",
+            reassignment_ratio=0.0,
         )
         labels = kmeans.fit_predict(X_projected)
 
@@ -395,11 +416,24 @@ class LightweightCoresetDownsampler(BaseDownsampler):
         X_sampled = X[indices]
 
         # Step 2: 1-NN from all points to sampled set
-        nn = NearestNeighbors(n_neighbors=1, metric=self.metric)
-        nn.fit(X_sampled)
-        raw_distances, mapping = nn.kneighbors(X)
-        distances = raw_distances.flatten()
-        original_to_representative = mapping.flatten()
+        if _pynndescent is not None and n_to_sample > 15:
+            n_nn = min(15, n_to_sample - 1)
+            index = _pynndescent.NNDescent(
+                X_sampled,
+                n_neighbors=n_nn,
+                metric=self.metric,
+                n_jobs=-1,
+                random_state=self.random_state,
+            )
+            nn_indices, nn_distances = index.query(X, k=1)
+            original_to_representative = nn_indices[:, 0].astype(np.int64)
+            distances = nn_distances[:, 0]
+        else:
+            nn = NearestNeighbors(n_neighbors=1, metric=self.metric)
+            nn.fit(X_sampled)
+            raw_distances, mapping = nn.kneighbors(X)
+            distances = raw_distances.flatten()
+            original_to_representative = mapping.flatten()
 
         # Step 3: Bachem 2017 sensitivity — φ_i = 1/(2n) + d²_i / (2·D²)
         sq_distances = distances**2
