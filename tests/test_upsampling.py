@@ -4,7 +4,15 @@ from sklearn.datasets import make_blobs
 from sklearn.cluster import KMeans
 from sklearn.svm import SVC
 
+import scalar.upsampling as upsampling_module
+
 from scalar.downsampling import KMeansDownsampler
+
+requires_pynndescent = pytest.mark.skipif(
+    upsampling_module.pynndescent is None,
+    reason="requires optional dependency pynndescent",
+)
+
 from scalar.upsampling import (
     VoronoiUpsampler,
     KNNUpsampler,
@@ -42,13 +50,17 @@ def test_voronoi_upsampler_fast_path(sampling_data):
     assert "original_to_representative" in context
 
     us = VoronoiUpsampler()
-    labels_fast = us.upsample(X, X_sampled, sampled_labels, context)
+    labels_fast = us.upsample(
+        X, X_sampled, sampled_labels, context, transductive=True
+    )
 
     # Also run without the fast-path key to ensure results match.
     ctx_no_fast = {
         k: v for k, v in context.items() if k != "original_to_representative"
     }
-    labels_slow = us.upsample(X, X_sampled, sampled_labels, ctx_no_fast)
+    labels_slow = us.upsample(
+        X, X_sampled, sampled_labels, ctx_no_fast, transductive=False
+    )
 
     # Both paths should produce the same result for KMeans (exact partition).
     assert np.array_equal(labels_fast, labels_slow)
@@ -74,6 +86,7 @@ def test_knn_upsampler_noise_discounting(sampling_data):
     assert labels.shape == (200,)
 
 
+@requires_pynndescent
 def test_approximate_knn_upsampler(sampling_data):
     X, X_sampled, sampled_labels, context = sampling_data
     us = ApproximateKNNUpsampler(n_neighbors=5, noise_voting_weight=0.1)
@@ -83,6 +96,7 @@ def test_approximate_knn_upsampler(sampling_data):
     assert len(np.unique(labels)) == 3
 
 
+@requires_pynndescent
 def test_label_propagation_alias(sampling_data):
     """LabelPropagationUpsampler must still work as a backward-compat alias."""
     X, X_sampled, sampled_labels, context = sampling_data
@@ -91,6 +105,7 @@ def test_label_propagation_alias(sampling_data):
     assert labels.shape == (200,)
 
 
+@requires_pynndescent
 def test_graph_label_propagation_upsampler(sampling_data):
     X, X_sampled, sampled_labels, context = sampling_data
     us = GraphLabelPropagationUpsampler(n_neighbors=10, max_iter=3)
@@ -102,10 +117,13 @@ def test_graph_label_propagation_upsampler(sampling_data):
     assert len(np.unique(labels)) == 3
 
 
+@requires_pynndescent
 def test_bayesian_label_propagation_upsampler(sampling_data):
     X, X_sampled, sampled_labels, context = sampling_data
     us = BayesianLabelPropagationUpsampler(n_neighbors=10, n_iterations=3)
-    labels = us.upsample(X, X_sampled, sampled_labels, context)
+    labels = us.upsample(
+        X, X_sampled, sampled_labels, context, transductive=True
+    )
 
     assert labels.shape == (200,)
     assert len(np.unique(labels)) == 3
@@ -118,6 +136,7 @@ def test_bayesian_label_propagation_upsampler(sampling_data):
     assert np.allclose(us.label_probabilities_.sum(axis=1), 1.0, atol=1e-6)
 
 
+@requires_pynndescent
 def test_bayesian_label_propagation_noise_handling(sampling_data):
     X, X_sampled, sampled_labels, context = sampling_data
     noisy = sampled_labels.copy()
@@ -125,14 +144,18 @@ def test_bayesian_label_propagation_noise_handling(sampling_data):
     us = BayesianLabelPropagationUpsampler(
         n_neighbors=5, n_iterations=2, noise_voting_weight=0.01
     )
-    labels = us.upsample(X, X_sampled, noisy, context)
+    labels = us.upsample(
+        X, X_sampled, noisy, context, transductive=True
+    )
     assert labels.shape == (200,)
 
 
 def test_label_spreading_upsampler(sampling_data):
     X, X_sampled, sampled_labels, context = sampling_data
     us = LabelSpreadingUpsampler(n_neighbors=10, alpha=0.8, n_iter=10)
-    labels = us.upsample(X, X_sampled, sampled_labels, context)
+    labels = us.upsample(
+        X, X_sampled, sampled_labels, context, transductive=True
+    )
 
     assert labels.shape == (200,)
     assert len(np.unique(labels)) == 3

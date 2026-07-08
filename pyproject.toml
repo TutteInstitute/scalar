@@ -34,7 +34,12 @@ umap = ["umap-learn>=0.5", "pynndescent>=0.5"]
 all = ["apricot-select>=0.6.1", "pynndescent>=0.5", "umap-learn>=0.5"]
 test = [
     "pytest>=6.0",
-    "pytest-cov"
+    "pytest-cov",
+    "pytest-benchmark",
+    # The current test suite imports/exercises optional methods.
+    "apricot-select>=0.6.1",
+    "pynndescent>=0.5",
+    "umap-learn>=0.5",
 ]
 docs = [
     "sphinx>=4.0",

@@ -64,6 +64,7 @@ class ClusterScalar(ClusterMixin, BaseEstimator):
             X_sampled=X_sampled,
             sampled_labels=self._sampled_labels_,
             context_dict=context_dict,
+            transductive=True,
         )
 
         return self
@@ -90,9 +91,19 @@ class ClusterScalar(ClusterMixin, BaseEstimator):
         check_is_fitted(self, ["_X_sampled_", "_sampled_labels_", "_context_dict_"])
         X = check_array(X, accept_sparse=False)
 
+        if not getattr(self.upsampler_, "supports_inductive_predict", False):
+            raise NotImplementedError(
+                f"{self.upsampler_.__class__.__name__} does not support "
+                "inductive prediction on new data. Use labels_ for the fitted "
+                "dataset, or choose an inductive upsampler such as "
+                "VoronoiUpsampler, KNNUpsampler, ApproximateKNNUpsampler, "
+                "or ClassifierUpsampler."
+            )
+
         return self.upsampler_.upsample(
             X_original=X,
             X_sampled=self._X_sampled_,
             sampled_labels=self._sampled_labels_,
             context_dict=self._context_dict_,
+            transductive=False,
         )

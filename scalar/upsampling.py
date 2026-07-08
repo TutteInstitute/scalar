@@ -19,17 +19,32 @@ class VoronoiUpsampler(BaseUpsampler):
     by downsamplers that maintain a hard partition, e.g. ``KMeansDownsampler``),
     the NN search is skipped entirely and the mapping is used directly.
     """
+    supports_inductive_predict = True
 
     def __init__(self, metric="euclidean", n_jobs=None):
         self.metric = metric
         self.n_jobs = n_jobs
 
-    def upsample(self, X_original, X_sampled, sampled_labels, context_dict, **kwargs):
+    def upsample(
+        self,
+        X_original,
+        X_sampled,
+        sampled_labels,
+        context_dict,
+        transductive=False,
+        **kwargs,
+    ):
         X_original = check_array(X_original, accept_sparse=False)
 
-        # Fast-path: downsampler already provides the partition.
-        if "original_to_representative" in context_dict:
+        # Fast-path: downsampler already provides the partition, and method not being called to predict for new data.
+        if transductive and "original_to_representative" in context_dict:
             mapping = context_dict["original_to_representative"]
+            if len(mapping) != X_original.shape[0]:
+                raise ValueError(
+                    "context_dict['original_to_representative'] has length "
+                    f"{len(mapping)}, but X_original has {X_original.shape[0]} rows. "
+                    "This mapping is only valid for the fitted training rows."
+                )
             return sampled_labels[mapping]
 
         # Fallback: 1-NN search in original space.
@@ -47,6 +62,8 @@ class KNNUpsampler(BaseUpsampler):
     pure-NumPy implementation when numba is unavailable).
     """
 
+    supports_inductive_predict = True
+    
     def __init__(
         self, n_neighbors=5, metric="euclidean", noise_voting_weight=0.1, n_jobs=None
     ):
@@ -88,6 +105,7 @@ class ApproximateKNNUpsampler(BaseUpsampler):
         This class was previously named ``LabelPropagationUpsampler``.  An
         alias is provided for backward compatibility.
     """
+    supports_inductive_predict = True
 
     def __init__(
         self,
@@ -247,7 +265,21 @@ class BayesianLabelPropagationUpsampler(BaseUpsampler):
         self.n_iterations = n_iterations
         self.n_jobs = n_jobs if n_jobs is not None else -1
 
-    def upsample(self, X_original, X_sampled, sampled_labels, context_dict, **kwargs):
+    def upsample(
+        self,
+        X_original,
+        X_sampled,
+        sampled_labels,
+        context_dict,
+        transductive=False,
+        **kwargs,
+    ):
+        if not transductive:
+            raise NotImplementedError(
+                "BayesianLabelPropagationUpsampler is transductive-only. "
+                "Use labels_ for the fitted dataset or choose an inductive upsampler."
+            )
+    
         if pynndescent is None:
             raise ImportError("BayesianLabelPropagationUpsampler requires pynndescent.")
 
@@ -368,7 +400,21 @@ class LabelSpreadingUpsampler(BaseUpsampler):
         self.tol = tol
         self.n_jobs = n_jobs
 
-    def upsample(self, X_original, X_sampled, sampled_labels, context_dict, **kwargs):
+    def upsample(
+        self,
+        X_original,
+        X_sampled,
+        sampled_labels,
+        context_dict,
+        transductive=False,
+        **kwargs,
+    ):
+        if not transductive:
+            raise NotImplementedError(
+                "LabelSpreadingUpsampler is transductive-only. "
+                "Use labels_ for the fitted dataset or choose an inductive upsampler."
+            )
+
         import scipy.sparse as sp
 
         X_original = check_array(X_original, accept_sparse=False)
@@ -480,6 +526,8 @@ class ClassifierUpsampler(BaseUpsampler):
         When ``True``, rows with label ``-1`` (noise) are excluded from the
         training set.
     """
+
+    supports_inductive_predict = True
 
     def __init__(self, estimator=None, exclude_noise_from_fit=True):
         self.estimator = estimator
