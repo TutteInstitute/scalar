@@ -304,11 +304,6 @@ def test_scalar_overhead_vs_vanilla_20k(blobs_20k):
 def test_scalar_hdbscan_not_catastrophically_slower_than_vanilla_10k():
     """
     Scalar+HDBSCAN should not have catastrophic overhead on a small smoke problem.
-
-    This is not a reliable speedup test. The speedup crossover depends on
-    dataset size, geometry, HDBSCAN implementation details, hardware, BLAS
-    threading, and current machine load. Real speed comparisons belong in
-    benchmarks, not correctness tests.
     """
     import time
 
