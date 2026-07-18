@@ -34,9 +34,32 @@ umap = ["umap-learn>=0.5", "pynndescent>=0.5"]
 all = ["apricot-select>=0.6.1", "pynndescent>=0.5", "umap-learn>=0.5"]
 test = [
     "pytest>=6.0",
-    "pytest-cov"
+    "pytest-cov",
+    "pytest-benchmark",
+    # The current test suite imports/exercises optional methods.
+    "apricot-select>=0.6.1",
+    "pynndescent>=0.5",
+    "umap-learn>=0.5",
 ]
 docs = [
     "sphinx>=4.0",
     "sphinx-rtd-theme>=1.0"
 ]
+
+[tool.pytest.ini_options]
+addopts = ["-m", "not benchmark"]
+markers = [
+    "benchmark: performance benchmarks; skipped during default correctness runs",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["scalar*"]
+exclude = [
+    "benchmarks*",
+    "benchmark_data*",
+    "benchmark_runs*",
+    "tests*",
+    "docs*",
+]
+namespaces = false

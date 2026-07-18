@@ -78,9 +78,18 @@ class BaseUpsampler(BaseEstimator, ABC):
     """
     Base class for SCALAR upsamplers.
     """
+    supports_inductive_predict = False
 
     @abstractmethod
-    def upsample(self, X_original, X_sampled, sampled_labels, context_dict, **kwargs):
+    def upsample(
+        self,
+        X_original,
+        X_sampled,
+        sampled_labels,
+        context_dict,
+        transductive=False,
+        **kwargs,
+    ):
         """
         Upsample the cluster labels to the original dataset.
 
@@ -94,6 +103,10 @@ class BaseUpsampler(BaseEstimator, ABC):
             The cluster labels generated for the downsampled representatives.
         context_dict : dict
             Context dictionary passed from the downsampler.
+        transductive : bool, default False
+            If True, X_original is the same row-indexed dataset used to produce
+            context_dict during fit_downsample. If False, X_original is
+            treated as new data and row-indexed training context must not be used.
 
         Returns
         -------

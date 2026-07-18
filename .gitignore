@@ -10,3 +10,28 @@ __pycache__
 
 # Distribution / packaging
 *.egg-info/
+# Local Python environments
+.venv/
+venv/
+
+# Generated benchmark data and results
+benchmark_data/
+benchmark_runs/
+
+# Python and test caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Jupyter temporary files
+.ipynb_checkpoints/
+
+# Packaging/build output
+*.egg-info/
+build/
+dist/
+
+# Common operating-system files
+.DS_Store
