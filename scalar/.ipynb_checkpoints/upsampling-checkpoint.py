@@ -511,33 +511,59 @@ class ClassifierUpsampler(BaseUpsampler):
     points and predicting labels for the full original dataset.
 
     By default uses :class:`sklearn.linear_model.LogisticRegression` with
-    ``max_iter=500``.  Pass any fitted or unfitted sklearn estimator (or a
-    pipeline) via ``estimator`` to customise.
+    ``max_iter=200``. Pass any sklearn estimator or pipeline via ``estimator``
+    to customise.
 
-    After calling :meth:`upsample`, ``label_probabilities_`` is set when the
-    estimator exposes ``predict_proba``.
+    Hard labels are returned by default. Full class probabilities can be stored
+    by setting ``store_probabilities=True``; this may require substantial memory
+    on large datasets with many classes.
 
     Parameters
     ----------
     estimator : sklearn estimator or None, default None
-        Classifier to clone and fit.  ``None`` uses
-        ``LogisticRegression(max_iter=500)``.
+        Classifier to clone and fit. ``None`` uses
+        ``LogisticRegression(max_iter=200)``.
     exclude_noise_from_fit : bool, default True
         When ``True``, rows with label ``-1`` (noise) are excluded from the
         training set.
+    store_probabilities : bool, default False
+        Store the full ``predict_proba`` output in ``label_probabilities_``.
+    prediction_batch_size : int or None, default 100000
+        Number of original rows predicted at once. ``None`` predicts all rows
+        in one call.
     """
 
     supports_inductive_predict = True
 
-    def __init__(self, estimator=None, exclude_noise_from_fit=True):
+    def __init__(
+        self,
+        estimator=None,
+        exclude_noise_from_fit=True,
+        store_probabilities=False,
+        prediction_batch_size=100_000,
+    ):
         self.estimator = estimator
         self.exclude_noise_from_fit = exclude_noise_from_fit
+        self.store_probabilities = store_probabilities
+        self.prediction_batch_size = prediction_batch_size
+
+    def _slices(self, n_samples):
+        if self.prediction_batch_size is None:
+            yield slice(0, n_samples)
+            return
+        if self.prediction_batch_size <= 0:
+            raise ValueError("prediction_batch_size must be positive or None")
+        for start in range(0, n_samples, self.prediction_batch_size):
+            yield slice(start, min(start + self.prediction_batch_size, n_samples))
 
     def upsample(self, X_original, X_sampled, sampled_labels, context_dict, **kwargs):
         from sklearn.linear_model import LogisticRegression
         from sklearn.base import clone
 
         X_original = check_array(X_original, accept_sparse=False)
+
+        if hasattr(self, "label_probabilities_"):
+            del self.label_probabilities_
 
         if self.estimator is None:
             est = LogisticRegression(max_iter=200)
@@ -553,17 +579,28 @@ class ClassifierUpsampler(BaseUpsampler):
             y_fit = sampled_labels
 
         if len(X_fit) == 0:
-            # All labels are noise; fall back to 1-NN
+            # All labels are noise; fall back to 1-NN.
             nn = NearestNeighbors(n_neighbors=1)
             nn.fit(X_sampled)
             _, idx = nn.kneighbors(X_original)
             return sampled_labels[idx.flatten()].astype(int)
 
         est.fit(X_fit, y_fit)
-        labels = est.predict(X_original)
+        labels = np.empty(X_original.shape[0], dtype=int)
 
-        if hasattr(est, "predict_proba"):
-            self.label_probabilities_ = est.predict_proba(X_original)
+        if self.store_probabilities and hasattr(est, "predict_proba"):
+            probabilities = np.empty(
+                (X_original.shape[0], len(est.classes_)),
+                dtype=float,
+            )
+            for batch in self._slices(X_original.shape[0]):
+                batch_probabilities = est.predict_proba(X_original[batch])
+                probabilities[batch] = batch_probabilities
+                labels[batch] = est.classes_[np.argmax(batch_probabilities, axis=1)]
+            self.label_probabilities_ = probabilities
+        else:
+            for batch in self._slices(X_original.shape[0]):
+                labels[batch] = est.predict(X_original[batch])
 
         return labels.astype(int)
 

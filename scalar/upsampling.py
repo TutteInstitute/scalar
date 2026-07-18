@@ -11,6 +11,16 @@ from .base import BaseUpsampler
 from .utils import weighted_vote, propagate_labels, bayesian_propagate
 
 
+def _batch_slices(n_samples, batch_size):
+    if batch_size is None:
+        yield slice(0, n_samples)
+        return
+    if batch_size <= 0:
+        raise ValueError("query_batch_size must be positive or None")
+    for start in range(0, n_samples, batch_size):
+        yield slice(start, min(start + batch_size, n_samples))
+
+
 class VoronoiUpsampler(BaseUpsampler):
     """
     Upsamples by assigning each original point to its nearest representative.
@@ -21,9 +31,10 @@ class VoronoiUpsampler(BaseUpsampler):
     """
     supports_inductive_predict = True
 
-    def __init__(self, metric="euclidean", n_jobs=None):
+    def __init__(self, metric="euclidean", n_jobs=None, query_batch_size=100_000):
         self.metric = metric
         self.n_jobs = n_jobs
+        self.query_batch_size = query_batch_size
 
     def upsample(
         self,
@@ -47,11 +58,15 @@ class VoronoiUpsampler(BaseUpsampler):
                 )
             return sampled_labels[mapping]
 
-        # Fallback: 1-NN search in original space.
+        # Fallback: 1-NN search in original space. Query in batches so large
+        # datasets do not require one full distance/index output array.
         nn = NearestNeighbors(n_neighbors=1, metric=self.metric, n_jobs=self.n_jobs)
         nn.fit(X_sampled)
-        _, indices = nn.kneighbors(X_original)
-        return sampled_labels[indices.flatten()]
+        labels = np.empty(X_original.shape[0], dtype=int)
+        for batch in _batch_slices(X_original.shape[0], self.query_batch_size):
+            _, indices = nn.kneighbors(X_original[batch])
+            labels[batch] = sampled_labels[indices[:, 0]]
+        return labels
 
 
 class KNNUpsampler(BaseUpsampler):
@@ -65,12 +80,18 @@ class KNNUpsampler(BaseUpsampler):
     supports_inductive_predict = True
     
     def __init__(
-        self, n_neighbors=5, metric="euclidean", noise_voting_weight=0.1, n_jobs=None
+        self,
+        n_neighbors=5,
+        metric="euclidean",
+        noise_voting_weight=0.1,
+        n_jobs=None,
+        query_batch_size=100_000,
     ):
         self.n_neighbors = n_neighbors
         self.metric = metric
         self.noise_voting_weight = noise_voting_weight
         self.n_jobs = n_jobs
+        self.query_batch_size = query_batch_size
 
     def upsample(self, X_original, X_sampled, sampled_labels, context_dict, **kwargs):
         X_original = check_array(X_original, accept_sparse=False)
@@ -80,17 +101,22 @@ class KNNUpsampler(BaseUpsampler):
             n_neighbors=n_neighbors, metric=self.metric, n_jobs=self.n_jobs
         )
         nn.fit(X_sampled)
-        distances, indices = nn.kneighbors(X_original)
-
-        distances = np.maximum(distances, 1e-12)
-        weights = (1.0 / distances).astype(np.float64)
-
-        neighbor_labels = sampled_labels[indices].astype(np.int64)
         label_map = np.unique(sampled_labels).astype(np.int64)
+        labels = np.empty(X_original.shape[0], dtype=int)
 
-        return weighted_vote(
-            neighbor_labels, weights, label_map, float(self.noise_voting_weight)
-        ).astype(int)
+        for batch in _batch_slices(X_original.shape[0], self.query_batch_size):
+            distances, indices = nn.kneighbors(X_original[batch])
+            distances = np.maximum(distances, 1e-12)
+            weights = (1.0 / distances).astype(np.float64)
+            neighbor_labels = sampled_labels[indices].astype(np.int64)
+            labels[batch] = weighted_vote(
+                neighbor_labels,
+                weights,
+                label_map,
+                float(self.noise_voting_weight),
+            ).astype(int)
+
+        return labels
 
 
 class ApproximateKNNUpsampler(BaseUpsampler):
@@ -511,33 +537,59 @@ class ClassifierUpsampler(BaseUpsampler):
     points and predicting labels for the full original dataset.
 
     By default uses :class:`sklearn.linear_model.LogisticRegression` with
-    ``max_iter=500``.  Pass any fitted or unfitted sklearn estimator (or a
-    pipeline) via ``estimator`` to customise.
+    ``max_iter=200``. Pass any sklearn estimator or pipeline via ``estimator``
+    to customise.
 
-    After calling :meth:`upsample`, ``label_probabilities_`` is set when the
-    estimator exposes ``predict_proba``.
+    Hard labels are returned by default. Full class probabilities can be stored
+    by setting ``store_probabilities=True``; this may require substantial memory
+    on large datasets with many classes.
 
     Parameters
     ----------
     estimator : sklearn estimator or None, default None
-        Classifier to clone and fit.  ``None`` uses
-        ``LogisticRegression(max_iter=500)``.
+        Classifier to clone and fit. ``None`` uses
+        ``LogisticRegression(max_iter=200)``.
     exclude_noise_from_fit : bool, default True
         When ``True``, rows with label ``-1`` (noise) are excluded from the
         training set.
+    store_probabilities : bool, default False
+        Store the full ``predict_proba`` output in ``label_probabilities_``.
+    prediction_batch_size : int or None, default 100000
+        Number of original rows predicted at once. ``None`` predicts all rows
+        in one call.
     """
 
     supports_inductive_predict = True
 
-    def __init__(self, estimator=None, exclude_noise_from_fit=True):
+    def __init__(
+        self,
+        estimator=None,
+        exclude_noise_from_fit=True,
+        store_probabilities=False,
+        prediction_batch_size=100_000,
+    ):
         self.estimator = estimator
         self.exclude_noise_from_fit = exclude_noise_from_fit
+        self.store_probabilities = store_probabilities
+        self.prediction_batch_size = prediction_batch_size
+
+    def _slices(self, n_samples):
+        if self.prediction_batch_size is None:
+            yield slice(0, n_samples)
+            return
+        if self.prediction_batch_size <= 0:
+            raise ValueError("prediction_batch_size must be positive or None")
+        for start in range(0, n_samples, self.prediction_batch_size):
+            yield slice(start, min(start + self.prediction_batch_size, n_samples))
 
     def upsample(self, X_original, X_sampled, sampled_labels, context_dict, **kwargs):
         from sklearn.linear_model import LogisticRegression
         from sklearn.base import clone
 
         X_original = check_array(X_original, accept_sparse=False)
+
+        if hasattr(self, "label_probabilities_"):
+            del self.label_probabilities_
 
         if self.estimator is None:
             est = LogisticRegression(max_iter=200)
@@ -553,17 +605,28 @@ class ClassifierUpsampler(BaseUpsampler):
             y_fit = sampled_labels
 
         if len(X_fit) == 0:
-            # All labels are noise; fall back to 1-NN
+            # All labels are noise; fall back to 1-NN.
             nn = NearestNeighbors(n_neighbors=1)
             nn.fit(X_sampled)
             _, idx = nn.kneighbors(X_original)
             return sampled_labels[idx.flatten()].astype(int)
 
         est.fit(X_fit, y_fit)
-        labels = est.predict(X_original)
+        labels = np.empty(X_original.shape[0], dtype=int)
 
-        if hasattr(est, "predict_proba"):
-            self.label_probabilities_ = est.predict_proba(X_original)
+        if self.store_probabilities and hasattr(est, "predict_proba"):
+            probabilities = np.empty(
+                (X_original.shape[0], len(est.classes_)),
+                dtype=float,
+            )
+            for batch in self._slices(X_original.shape[0]):
+                batch_probabilities = est.predict_proba(X_original[batch])
+                probabilities[batch] = batch_probabilities
+                labels[batch] = est.classes_[np.argmax(batch_probabilities, axis=1)]
+            self.label_probabilities_ = probabilities
+        else:
+            for batch in self._slices(X_original.shape[0]):
+                labels[batch] = est.predict(X_original[batch])
 
         return labels.astype(int)
 

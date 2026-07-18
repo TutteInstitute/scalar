@@ -1,17 +1,18 @@
+import importlib.util
+
 import pytest
 import numpy as np
 from sklearn.datasets import make_blobs
 from sklearn.cluster import KMeans
 from sklearn.svm import SVC
 
-import scalar.upsampling as upsampling_module
-
 from scalar.downsampling import KMeansDownsampler
-
+PYNNDESCENT_AVAILABLE = importlib.util.find_spec("pynndescent") is not None
 requires_pynndescent = pytest.mark.skipif(
-    upsampling_module.pynndescent is None,
-    reason="requires optional dependency pynndescent",
+    not PYNNDESCENT_AVAILABLE,
+    reason="test requires pynndescent",
 )
+
 
 from scalar.upsampling import (
     VoronoiUpsampler,
@@ -163,14 +164,36 @@ def test_label_spreading_upsampler(sampling_data):
 
 def test_classifier_upsampler_default(sampling_data):
     X, X_sampled, sampled_labels, context = sampling_data
-    us = ClassifierUpsampler()
+    us = ClassifierUpsampler(prediction_batch_size=37)
     labels = us.upsample(X, X_sampled, sampled_labels, context)
 
     assert labels.shape == (200,)
     assert len(np.unique(labels)) == 3
-    # LogisticRegression has predict_proba
-    assert hasattr(us, "label_probabilities_")
+    assert not hasattr(us, "label_probabilities_")
+
+
+def test_classifier_upsampler_probability_storage(sampling_data):
+    X, X_sampled, sampled_labels, context = sampling_data
+    us = ClassifierUpsampler(
+        store_probabilities=True,
+        prediction_batch_size=37,
+    )
+    labels = us.upsample(X, X_sampled, sampled_labels, context)
+
+    assert labels.shape == (200,)
     assert us.label_probabilities_.shape == (200, 3)
+    assert np.allclose(us.label_probabilities_.sum(axis=1), 1.0)
+
+
+def test_classifier_upsampler_batched_matches_unbatched(sampling_data):
+    X, X_sampled, sampled_labels, context = sampling_data
+    batched = ClassifierUpsampler(prediction_batch_size=31)
+    unbatched = ClassifierUpsampler(prediction_batch_size=None)
+
+    labels_batched = batched.upsample(X, X_sampled, sampled_labels, context)
+    labels_unbatched = unbatched.upsample(X, X_sampled, sampled_labels, context)
+
+    assert np.array_equal(labels_batched, labels_unbatched)
 
 
 def test_classifier_upsampler_custom_estimator(sampling_data):
@@ -189,3 +212,33 @@ def test_classifier_upsampler_noise_exclusion(sampling_data):
     us = ClassifierUpsampler(exclude_noise_from_fit=True)
     labels = us.upsample(X, X_sampled, noisy, context)
     assert labels.shape == (200,)
+
+
+def test_voronoi_upsampler_batched_matches_unbatched(sampling_data):
+    X, X_sampled, sampled_labels, context = sampling_data
+    batched = VoronoiUpsampler(query_batch_size=31)
+    unbatched = VoronoiUpsampler(query_batch_size=None)
+
+    labels_batched = batched.upsample(X, X_sampled, sampled_labels, context)
+    labels_unbatched = unbatched.upsample(X, X_sampled, sampled_labels, context)
+
+    assert np.array_equal(labels_batched, labels_unbatched)
+
+
+def test_knn_upsampler_batched_matches_unbatched(sampling_data):
+    X, X_sampled, sampled_labels, context = sampling_data
+    batched = KNNUpsampler(n_neighbors=3, query_batch_size=29)
+    unbatched = KNNUpsampler(n_neighbors=3, query_batch_size=None)
+
+    labels_batched = batched.upsample(X, X_sampled, sampled_labels, context)
+    labels_unbatched = unbatched.upsample(X, X_sampled, sampled_labels, context)
+
+    assert np.array_equal(labels_batched, labels_unbatched)
+
+
+def test_knn_upsampler_rejects_nonpositive_batch_size(sampling_data):
+    X, X_sampled, sampled_labels, context = sampling_data
+    us = KNNUpsampler(n_neighbors=3, query_batch_size=0)
+
+    with pytest.raises(ValueError, match="query_batch_size"):
+        us.upsample(X, X_sampled, sampled_labels, context)

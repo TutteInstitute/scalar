@@ -45,6 +45,10 @@ from scalar.upsampling import (
     VoronoiUpsampler,
 )
 
+# Benchmarks are useful, but they are not correctness tests.
+# Normal `pytest` runs skip this module via pyproject's `-m not benchmark`.
+pytestmark = pytest.mark.benchmark
+
 # ---------------------------------------------------------------------------
 # Shared fixtures & helpers
 # ---------------------------------------------------------------------------
@@ -174,7 +178,11 @@ def test_bench_voronoi_upsampler_20k(benchmark, sampling_setup_20k):
     X, X_s, labels, ctx = sampling_setup_20k
     us = VoronoiUpsampler()
     benchmark.pedantic(
-        us.upsample, args=(X, X_s, labels, ctx), kwargs={"transductive": True}, rounds=20, warmup_rounds=1
+        us.upsample,
+        args=(X, X_s, labels, ctx),
+        kwargs={"transductive": True},
+        rounds=20,
+        warmup_rounds=1,
     )
 
 
@@ -304,6 +312,11 @@ def test_scalar_overhead_vs_vanilla_20k(blobs_20k):
 def test_scalar_hdbscan_not_catastrophically_slower_than_vanilla_10k():
     """
     Scalar+HDBSCAN should not have catastrophic overhead on a small smoke problem.
+
+    This is not a reliable speedup test. The speedup crossover depends on
+    dataset size, geometry, HDBSCAN implementation details, hardware, BLAS
+    threading, and current machine load. Real speed comparisons belong in
+    benchmark reports, not in correctness tests.
     """
     import time
 
